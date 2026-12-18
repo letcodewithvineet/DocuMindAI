@@ -1,0 +1,10 @@
+services:
+  documind:
+    build: .
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      PORT: "8501"
+    restart: unless-stopped
