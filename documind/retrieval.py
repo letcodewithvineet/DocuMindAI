@@ -1,7 +1,25 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
-from typing import Iterable
+import re
+from typing import Iterable, TYPE_CHECKING
 
 from documind.documents import Page
+
+if TYPE_CHECKING:
+    from documind.storage import MongoStore
+
+LIST_QUERY_TERMS = {
+    "all",
+    "each",
+    "every",
+    "list",
+    "member",
+    "members",
+    "names",
+    "team",
+    "teams",
+}
 
 
 @dataclass(frozen=True)
@@ -15,6 +33,11 @@ class Chunk:
 class SearchResult:
     chunk: Chunk
     score: float
+
+
+def retrieval_count_for_question(question: str) -> int:
+    words = set(re.findall(r"\b[a-z]+\b", question.casefold()))
+    return 10 if words & LIST_QUERY_TERMS else 5
 
 
 def chunk_pages(
@@ -43,40 +66,42 @@ def chunk_pages(
     return chunks
 
 
-class VectorStore:
-    """Exact cosine-similarity search using local embeddings and FAISS."""
+class AtlasVectorStore:
+    """Generate embeddings in the app and persist/search them in Atlas."""
 
-    def __init__(self, chunks: list[Chunk], model_name: str = "all-MiniLM-L6-v2"):
+    def __init__(
+        self,
+        mongo_store: MongoStore,
+        model_name: str = "all-MiniLM-L6-v2",
+        model=None,
+    ):
+        self._mongo_store = mongo_store
+        self._model_name = model_name
+        self._model = model
+        self._index_ensured = False
+
+    def index(self, chunks: list[Chunk]) -> int:
         if not chunks:
             raise ValueError("At least one non-empty document chunk is required.")
 
+        model = self._get_model()
         try:
-            import faiss
-            import numpy as np
-            from sentence_transformers import SentenceTransformer
-        except ImportError as exc:
-            raise RuntimeError(
-                "Vector search dependencies are missing. Install requirements.txt."
-            ) from exc
-
-        self.chunks = chunks
-        self._np = np
-        try:
-            self._model = SentenceTransformer(model_name, device="cpu")
-            vectors = self._model.encode(
+            vectors = model.encode(
                 [chunk.text for chunk in chunks],
                 convert_to_numpy=True,
                 normalize_embeddings=True,
                 show_progress_bar=False,
             )
-            vectors = np.asarray(vectors, dtype="float32")
-            self._index = faiss.IndexFlatIP(vectors.shape[1])
-            self._index.add(vectors)
+            vectors = vectors.tolist() if hasattr(vectors, "tolist") else vectors
+            self._mongo_store.replace_chunks(chunks, vectors)
         except Exception as exc:
+            if isinstance(exc, (RuntimeError, ValueError)):
+                raise
             raise RuntimeError(
-                "Could not load the local embedding model or build the FAISS index. "
-                "Check the model download, available memory, and installed dependencies."
+                "Could not embed and save document chunks to Atlas. Check the "
+                "embedding model and MongoDB connection, then retry."
             ) from exc
+        return len(chunks)
 
     def search(self, query: str, top_k: int = 5) -> list[SearchResult]:
         if not query.strip():
@@ -85,22 +110,55 @@ class VectorStore:
             raise ValueError("top_k must be greater than zero.")
 
         try:
-            query_vector = self._model.encode(
+            model = self._get_model()
+            vector = model.encode(
                 [query],
                 convert_to_numpy=True,
                 normalize_embeddings=True,
                 show_progress_bar=False,
             )
-            query_vector = self._np.asarray(query_vector, dtype="float32")
-            scores, indices = self._index.search(
-                query_vector, min(top_k, len(self.chunks))
-            )
+            vector = vector.tolist() if hasattr(vector, "tolist") else vector
+            records = self._mongo_store.search_chunks(vector[0], top_k)
         except Exception as exc:
+            if isinstance(exc, (RuntimeError, ValueError)):
+                raise
             raise RuntimeError(
-                "Local embedding search failed. Try rebuilding the index."
+                "Atlas Vector Search failed. Confirm the Atlas vector index is "
+                "ACTIVE and the MongoDB connection is available, then retry."
             ) from exc
+
         return [
-            SearchResult(chunk=self.chunks[int(index)], score=float(score))
-            for score, index in zip(scores[0], indices[0])
-            if 0 <= int(index) < len(self.chunks)
+            SearchResult(
+                chunk=Chunk(
+                    source=record["source"],
+                    page_number=int(record["page_number"]),
+                    text=record["text"],
+                ),
+                score=float(record["score"]),
+            )
+            for record in records
         ]
+
+    def _get_model(self):
+        if self._model is None:
+            try:
+                from sentence_transformers import SentenceTransformer
+
+                self._model = SentenceTransformer(self._model_name, device="cpu")
+            except ImportError as exc:
+                raise RuntimeError(
+                    "Sentence Transformers is missing. Install the project requirements."
+                ) from exc
+            except Exception as exc:
+                raise RuntimeError(
+                    "Could not load the local embedding model. Check the model "
+                    "download and available memory."
+                ) from exc
+
+        if not self._index_ensured:
+            dimensions = self._model.get_sentence_embedding_dimension()
+            if not isinstance(dimensions, int) or dimensions < 1:
+                raise RuntimeError("The embedding model returned an invalid dimension.")
+            self._mongo_store.ensure_vector_index(dimensions)
+            self._index_ensured = True
+        return self._model
