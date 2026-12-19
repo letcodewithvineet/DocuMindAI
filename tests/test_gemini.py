@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from documind.gemini import GeminiService, _friendly_error
 from documind.retrieval import Chunk, SearchResult, retrieval_count_for_question
@@ -121,6 +121,18 @@ class VisualGenerationTests(unittest.TestCase):
         self.assertEqual(analysis.visualization.kind, "line")
         self.assertEqual(len(analysis.visualization.items), 2)
         self.assertIn("Use the requested visualization type 'line'", generate.call_args.args[0])
+
+    def test_json_generation_strips_markdown_fences(self):
+        service = object.__new__(GeminiService)
+        service.model = "test-model"
+        service._client = Mock()
+        service._client.models.generate_content.return_value = Mock(
+            text='```json\n{"ok": true}\n```'
+        )
+
+        result = service._generate_json("prompt")
+
+        self.assertEqual(json.loads(result), {"ok": True})
 
 
 if __name__ == "__main__":

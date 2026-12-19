@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import math
 import re
 from typing import Any
+import unicodedata
 
 from documind.retrieval import SearchResult
 
@@ -163,10 +164,13 @@ def parse_visual_analysis(
     allowed_sources = {
         (result.chunk.source, result.chunk.page_number) for result in contexts
     }
-    context_text = {
-        (result.chunk.source, result.chunk.page_number): result.chunk.text
-        for result in contexts
-    }
+    context_text: dict[tuple[str, int], str] = {}
+    for result in contexts:
+        key = (result.chunk.source, result.chunk.page_number)
+        existing = context_text.get(key)
+        context_text[key] = (
+            f"{existing}\n{result.chunk.text}" if existing else result.chunk.text
+        )
     if kind in ITEM_TYPES:
         if set(raw_visual) - {"type", "title", "items"}:
             raise VisualValidationError("Unexpected fields in visualization data.")
@@ -449,9 +453,10 @@ def _validate_evidence(
     citations: tuple[SourceCitation, ...],
     context_text: dict[tuple[str, int], str],
 ) -> None:
-    quote = " ".join(evidence.split()).casefold()
+    quote = _normalize_evidence(evidence)
     if not any(
-        quote in " ".join(context_text[(citation.source, citation.page)].split()).casefold()
+        quote
+        in _normalize_evidence(context_text[(citation.source, citation.page)])
         for citation in citations
     ):
         raise VisualValidationError(
@@ -459,13 +464,46 @@ def _validate_evidence(
         )
 
 
+def _normalize_evidence(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    normalized = normalized.replace("\ufffd", "-")
+    for dash in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015"):
+        normalized = normalized.replace(dash, "-")
+    return " ".join(normalized.split())
+
+
 def _validate_numeric_evidence(value: float, evidence: str) -> None:
-    number = re.escape(f"{value:g}")
-    pattern = rf"(?<![\d.]){number}(?:\.0+)?\s*%?(?!\d|[.,]\d)"
-    if not re.search(pattern, evidence):
-        raise VisualValidationError(
-            "A chart value must appear explicitly in its cited evidence quote."
-        )
+    pattern = (
+        r"(?<![\w.])(?P<number>[-+]?(?:\d{1,3}(?:,\d{3})+|"
+        r"\d{1,2}(?:,\d{2})*,\d{3}|\d+)(?:\.\d+)?)"
+        r"(?:\s*(?P<scale>k|m|b|lakh|lakhs|lac|lacs|crore|crores|cr))?"
+        r"(?:\s*%)?(?!\w|[.,]\d)"
+    )
+    scale_factors = {
+        "k": 1_000,
+        "m": 1_000_000,
+        "b": 1_000_000_000,
+        "lakh": 100_000,
+        "lakhs": 100_000,
+        "lac": 100_000,
+        "lacs": 100_000,
+        "crore": 10_000_000,
+        "crores": 10_000_000,
+        "cr": 10_000_000,
+    }
+    for match in re.finditer(pattern, evidence):
+        number = float(match.group("number").replace(",", ""))
+        scale = scale_factors.get((match.group("scale") or "").casefold(), 1)
+        if math.isclose(value, number, rel_tol=1e-9, abs_tol=1e-9) or math.isclose(
+            value,
+            number * scale,
+            rel_tol=1e-9,
+            abs_tol=1e-9,
+        ):
+            return
+    raise VisualValidationError(
+        "A chart value must appear explicitly in its cited evidence quote."
+    )
 
 
 def evidence_rows(spec: VisualizationSpec) -> list[dict[str, str]]:

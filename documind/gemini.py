@@ -130,6 +130,12 @@ class GeminiService:
             "\"value\": number-or-string, \"evidence\": exact short quote, "
             "\"when\": optional string, "
             "\"citations\": [{\"source\": filename, \"page\": integer}]}]. "
+            "For every numeric chart value, the exact source quote must contain "
+            "that value; preserve its numeric amount and units, including commas, "
+            "locale-specific grouping, currency symbols, percentages, or K/M/B "
+            "and lakh/crore suffixes. Do not calculate totals, percentages, or "
+            "counts from separate statements. If no exact numeric evidence "
+            "supports the requested chart, return type 'none'. "
             "For line charts, every item needs an evidence-based 'when'. For "
             "timelines, 'label' is the event, 'value' is its description, and "
             "'when' is its exact date/time wording from the document. For word "
@@ -246,7 +252,15 @@ class GeminiService:
             raise GeminiServiceError(
                 "Gemini returned an empty visualization response. Try again."
             )
-        return text.strip()
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            lines = cleaned.splitlines()
+            if lines and lines[0].lstrip().startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+        return cleaned
 
 
 def _friendly_error(error: Exception) -> GeminiServiceError:

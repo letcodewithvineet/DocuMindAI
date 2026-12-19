@@ -21,6 +21,37 @@ class VisualAnalysisTests(unittest.TestCase):
             ),
         ]
 
+    def test_evidence_can_span_chunks_for_the_same_page(self):
+        contexts = [
+            SearchResult(
+                Chunk("schedule.pdf", 1, "14 8:31 � 8:38 PM T59 Neural Nexus"),
+                score=0.9,
+            ),
+            SearchResult(
+                Chunk("schedule.pdf", 1, "Other unrelated page text."),
+                score=0.8,
+            ),
+        ]
+        payload = {
+            "answer": "Neural Nexus is team T59.",
+            "visualization": {
+                "type": "comparison_table",
+                "title": "Neural Nexus",
+                "items": [
+                    {
+                        "label": "Team",
+                        "value": "Neural Nexus",
+                        "evidence": "14 8:31 – 8:38 PM T59 Neural Nexus",
+                        "citations": [{"source": "schedule.pdf", "page": 1}],
+                    }
+                ],
+            },
+        }
+
+        analysis = parse_visual_analysis(payload, contexts)
+
+        self.assertEqual(analysis.visualization.items[0].value, "Neural Nexus")
+
     def test_numeric_visual_requires_retrieved_page_citations(self):
         payload = {
             "answer": "The two categories have document-supported values.",
@@ -87,6 +118,56 @@ class VisualAnalysisTests(unittest.TestCase):
 
         self.assertEqual(list(figure.data[0].x), ["Alpha", "Beta"])
         self.assertEqual(list(figure.data[0].y), [4.0, 2.0])
+
+    def test_bar_and_pie_accept_formatted_source_numbers(self):
+        contexts = [
+            SearchResult(
+                Chunk(
+                    "financials.pdf",
+                    1,
+                    "Revenue was ₹12,50,000, while operating costs were ₹8 lakh.",
+                ),
+                score=0.9,
+            )
+        ]
+        items = [
+            {
+                "label": "Revenue",
+                "value": 1_250_000,
+                "evidence": "Revenue was ₹12,50,000",
+                "citations": [{"source": "financials.pdf", "page": 1}],
+            },
+            {
+                "label": "Operating costs",
+                "value": 800_000,
+                "evidence": "operating costs were ₹8 lakh.",
+                "citations": [{"source": "financials.pdf", "page": 1}],
+            },
+        ]
+
+        for kind in ("bar", "pie"):
+            with self.subTest(kind=kind):
+                analysis = parse_visual_analysis(
+                    {
+                        "answer": "The document provides both amounts.",
+                        "visualization": {
+                            "type": kind,
+                            "title": "Revenue and operating costs",
+                            "items": items,
+                        },
+                    },
+                    contexts,
+                )
+                figure = build_visual_figure(analysis.visualization)
+
+                if kind == "bar":
+                    self.assertEqual(
+                        list(figure.data[0].y), [1_250_000.0, 800_000.0]
+                    )
+                else:
+                    self.assertEqual(
+                        list(figure.data[0].values), [1_250_000.0, 800_000.0]
+                    )
 
     def test_numeric_value_does_not_match_a_different_decimal(self):
         contexts = [
