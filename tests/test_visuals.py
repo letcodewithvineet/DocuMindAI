@@ -47,9 +47,7 @@ class VisualAnalysisTests(unittest.TestCase):
                 ],
             },
         }
-
         analysis = parse_visual_analysis(payload, contexts)
-
         self.assertEqual(analysis.visualization.items[0].value, "Neural Nexus")
 
     def test_numeric_visual_requires_retrieved_page_citations(self):
