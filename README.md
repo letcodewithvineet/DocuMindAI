@@ -93,6 +93,15 @@ inventing an answer. When Gemini is unavailable, optional retrieved excerpts
 are labelled as extractive fallback and not AI-generated. Use **Summarize** to
 summarize a document and **Library** to classify it.
 
+Use **Visual Intelligence** to request a chart, timeline, comparison table,
+KPI dashboard, word cloud, flowchart, mind map, or knowledge graph. Choose
+**Auto** to let Gemini select a supported format, or select a format manually.
+Numeric values and relationships are shown only when backed by retrieved
+document excerpts; each visual element includes a source/page citation and its
+supporting quote. Word-cloud frequencies are calculated from retrieved text by
+the app. If the documents do not provide enough relevant evidence, no chart is
+generated.
+
 ## Data and privacy
 
 MongoDB Atlas is required. Without a working `MONGODB_URI`, document upload,

@@ -13,6 +13,10 @@ from documind.retrieval import (
     retrieval_count_for_question,
 )
 from documind.storage import MongoStore, MongoStoreError
+from documind.visuals import (
+    build_visual_figure,
+    evidence_rows,
+)
 
 MIN_SIMILARITY = 0.22
 DATASET_DIR = Path(__file__).resolve().parent / "dataset"
@@ -404,6 +408,26 @@ def create_atlas_vector_store(
     return vector_store, chunk_count
 
 
+def ensure_atlas_vector_store() -> tuple[AtlasVectorStore, int | None]:
+    mongo_store = st.session_state.mongo_store
+    if mongo_store is None:
+        raise MongoStoreError("MongoDB Atlas is required for vector search.")
+    if st.session_state.vector_store is not None:
+        return st.session_state.vector_store, None
+
+    vector_store = AtlasVectorStore(mongo_store)
+    if mongo_store.has_search_chunks():
+        st.session_state.vector_store = vector_store
+        return vector_store, None
+
+    vector_store, chunk_count = create_atlas_vector_store(
+        st.session_state.documents,
+        mongo_store,
+    )
+    st.session_state.vector_store = vector_store
+    return vector_store, chunk_count
+
+
 with st.sidebar:
     st.header("Add documents")
     bundled_count = len(list(DATASET_DIR.glob("*.pdf")))
@@ -551,7 +575,14 @@ for column, (label, value, note) in zip(metric_columns, metrics):
         )
 
 st.markdown("<div style='height: 1.2rem'></div>", unsafe_allow_html=True)
-tabs = st.tabs(["💬  Ask documents", "✦  Summarize", "▤  Library"])
+tabs = st.tabs(
+    [
+        "💬  Ask documents",
+        "📊  Visual Intelligence",
+        "✦  Summarize",
+        "▤  Library",
+    ]
+)
 
 with tabs[0]:
     st.markdown(
@@ -607,26 +638,15 @@ with tabs[0]:
         with st.chat_message("assistant"):
             try:
                 if st.session_state.vector_store is None:
-                    mongo_store = st.session_state.mongo_store
-                    if mongo_store is None:
-                        raise MongoStoreError("MongoDB Atlas is required for vector search.")
-                    atlas_store = AtlasVectorStore(mongo_store)
-                    if mongo_store.has_search_chunks():
-                        st.session_state.vector_store = atlas_store
-                    else:
-                        with st.spinner("Embedding documents and saving vectors to Atlas…"):
-                            (
-                                st.session_state.vector_store,
-                                chunk_count,
-                            ) = create_atlas_vector_store(
-                                st.session_state.documents,
-                                mongo_store,
-                            )
+                    with st.spinner("Embedding documents and saving vectors to Atlas…"):
+                        vector_store, chunk_count = ensure_atlas_vector_store()
+                    if chunk_count is not None:
                         st.caption(
                             f"Saved {chunk_count} vectors to Atlas. The first search "
                             "may take a few minutes while the Atlas index builds."
                         )
-                results = st.session_state.vector_store.search(
+                vector_store = st.session_state.vector_store
+                results = vector_store.search(
                     question, top_k=retrieval_count_for_question(question)
                 )
                 mongo_store = st.session_state.mongo_store
@@ -696,6 +716,158 @@ with tabs[0]:
 
 with tabs[1]:
     st.markdown(
+        '<div class="dm-section-title">DocuMind Visual Intelligence</div>',
+        unsafe_allow_html=True,
+    )
+    st.markdown(
+        '<div class="dm-section-copy">Ask for a visual summary. The selected '
+        "format is generated only when retrieved document evidence supports it, "
+        "with citations attached to each value or relationship.</div>",
+        unsafe_allow_html=True,
+    )
+    visual_choices = {
+        "Auto — choose for me": "auto",
+        "Bar chart": "bar",
+        "Pie chart": "pie",
+        "Donut chart": "donut",
+        "Line chart": "line",
+        "Timeline": "timeline",
+        "Flowchart": "flowchart",
+        "Mind map": "mind_map",
+        "Comparison table": "comparison_table",
+        "KPI dashboard": "kpi",
+        "Word cloud": "word_cloud",
+        "Knowledge graph": "knowledge_graph",
+    }
+    with st.form("visual_intelligence_form"):
+        visual_question = st.text_input(
+            "What would you like to visualize?",
+            placeholder="Show the dates and activities in the hackathon schedule",
+            disabled=(
+                not st.session_state.documents
+                or st.session_state.mongo_store is None
+            ),
+        )
+        selected_visual = st.selectbox(
+            "Visualization type",
+            list(visual_choices),
+            disabled=st.session_state.mongo_store is None,
+        )
+        submitted_visual = st.form_submit_button(
+            "Generate visualization",
+            type="primary",
+            disabled=(
+                not st.session_state.documents
+                or st.session_state.mongo_store is None
+            ),
+        )
+
+    if submitted_visual:
+        if not visual_question.strip():
+            st.warning("Enter a question about information in your documents.")
+        else:
+            try:
+                with st.spinner("Searching documents and preparing visual data…"):
+                    vector_store, chunk_count = ensure_atlas_vector_store()
+                    if chunk_count is not None:
+                        st.caption(
+                            f"Indexed {chunk_count} document chunks in Atlas. "
+                            "A new vector index may need a few minutes to finish building."
+                        )
+                    results = vector_store.search(visual_question, top_k=10)
+                relevant = [
+                    result for result in results if result.score >= MIN_SIMILARITY
+                ]
+                if not relevant:
+                    st.info(
+                        "I could not find enough relevant document evidence to create "
+                        "a visualization."
+                    )
+                else:
+                    with st.spinner("Extracting cited visual data with Gemini…"):
+                        analysis = GeminiService().visualize(
+                            visual_question,
+                            relevant,
+                            preferred_type=visual_choices[selected_visual],
+                        )
+                    st.markdown(analysis.answer)
+                    if analysis.visualization.kind == "none":
+                        st.info(
+                            "No chart was generated because the retrieved passages "
+                            "did not support a reliable visual."
+                        )
+                    elif analysis.visualization.kind == "comparison_table":
+                        table_rows = [
+                            {
+                                "Aspect": item.label,
+                                "Finding": item.value,
+                                "Sources": "; ".join(
+                                    citation.format()
+                                    for citation in item.citations
+                                ),
+                            }
+                            for item in analysis.visualization.items
+                        ]
+                        st.dataframe(table_rows, use_container_width=True, hide_index=True)
+                    elif analysis.visualization.kind == "kpi":
+                        columns = st.columns(
+                            min(4, len(analysis.visualization.items))
+                        )
+                        for index, item in enumerate(analysis.visualization.items):
+                            with columns[index % len(columns)]:
+                                st.metric(item.label, f"{float(item.value):g}")
+                                st.caption(
+                                    "; ".join(
+                                        citation.format()
+                                        for citation in item.citations
+                                    )
+                                )
+                    else:
+                        if analysis.visualization.kind == "word_cloud":
+                            st.caption(
+                                "Term frequency is counted from retrieved passages; "
+                                "citations show where each term appears."
+                            )
+                        figure = build_visual_figure(analysis.visualization)
+                        if figure is not None:
+                            st.plotly_chart(
+                                figure,
+                                use_container_width=True,
+                                config={"displaylogo": False},
+                            )
+
+                    rows = evidence_rows(analysis.visualization)
+                    if rows:
+                        with st.expander("Evidence for each visual element"):
+                            st.dataframe(
+                                rows,
+                                use_container_width=True,
+                                hide_index=True,
+                            )
+                    st.caption(format_sources(relevant))
+                    try:
+                        mongo_store = st.session_state.mongo_store
+                        if mongo_store is not None:
+                            mongo_store.save_search(
+                                visual_question,
+                                [
+                                    {
+                                        "source": result.chunk.source,
+                                        "page_number": result.chunk.page_number,
+                                        "score": float(result.score),
+                                        "text": result.chunk.text,
+                                    }
+                                    for result in results
+                                ],
+                                answer=analysis.answer,
+                            )
+                    except MongoStoreError as exc:
+                        st.warning(f"Visual generated, but search history was not saved: {exc}")
+            except (GeminiError, MongoStoreError, RuntimeError, ValueError) as exc:
+                st.error(str(exc))
+
+with tabs[2]:
+    st.markdown(
         '<div class="dm-section-title">Document summaries</div>',
         unsafe_allow_html=True,
     )
@@ -728,7 +900,7 @@ with tabs[1]:
             except ValueError as exc:
                 st.error(str(exc))
 
-with tabs[2]:
+with tabs[3]:
     st.markdown(
         '<div class="dm-section-title">Your document library</div>',
         unsafe_allow_html=True,

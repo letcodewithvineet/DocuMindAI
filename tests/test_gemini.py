@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 
@@ -71,6 +72,55 @@ class RetrievalCountTests(unittest.TestCase):
 
     def test_specific_questions_keep_default_context_size(self):
         self.assertEqual(retrieval_count_for_question("When does the event start?"), 5)
+
+
+class VisualGenerationTests(unittest.TestCase):
+    def test_visual_request_validates_structured_citations_and_type(self):
+        service = object.__new__(GeminiService)
+        contexts = [
+            SearchResult(
+                Chunk("sales.pdf", 1, "Sales were 12 in January."),
+                score=0.9,
+            ),
+            SearchResult(
+                Chunk("sales.pdf", 2, "Sales were 15 in February."),
+                score=0.8,
+            ),
+        ]
+        response = {
+            "answer": "Sales increased from January to February.",
+            "visualization": {
+                "type": "line",
+                "title": "Monthly sales",
+                "items": [
+                    {
+                        "label": "January",
+                        "value": 12,
+                        "when": "January",
+                        "evidence": "Sales were 12 in January.",
+                        "citations": [{"source": "sales.pdf", "page": 1}],
+                    },
+                    {
+                        "label": "February",
+                        "value": 15,
+                        "when": "February",
+                        "evidence": "Sales were 15 in February.",
+                        "citations": [{"source": "sales.pdf", "page": 2}],
+                    },
+                ],
+            },
+        }
+
+        with patch.object(
+            service, "_generate_json", return_value=json.dumps(response)
+        ) as generate:
+            analysis = service.visualize(
+                "Show monthly sales", contexts, preferred_type="line"
+            )
+
+        self.assertEqual(analysis.visualization.kind, "line")
+        self.assertEqual(len(analysis.visualization.items), 2)
+        self.assertIn("Use the requested visualization type 'line'", generate.call_args.args[0])
 
 
 if __name__ == "__main__":
