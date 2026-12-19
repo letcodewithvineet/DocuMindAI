@@ -10,6 +10,7 @@ from documind.retrieval import (
     AtlasVectorStore,
     SearchResult,
     chunk_pages,
+    cited_sources,
     retrieval_count_for_question,
 )
 from documind.storage import MongoStore, MongoStoreError
@@ -619,6 +620,24 @@ with tabs[0]:
                     st.markdown(entry["fallback"])
             else:
                 st.markdown(entry["content"])
+                sources = entry.get("sources") or []
+                if sources:
+                    visible = sources[:2]
+                    st.caption(
+                        "Sources: "
+                        + "; ".join(
+                            f"[{source}, p. {page}]"
+                            for source, page in visible
+                        )
+                    )
+                    if len(sources) > 2:
+                        with st.expander("See more sources"):
+                            st.caption(
+                                "; ".join(
+                                    f"[{source}, p. {page}]"
+                                    for source, page in sources[2:]
+                                )
+                            )
 
     question = st.chat_input(
         "Ask a question about your documents"
@@ -680,10 +699,31 @@ with tabs[0]:
                     service = GeminiService()
                     with st.spinner("Finding an answer in your documents…"):
                         response_text = service.answer(question, relevant)
-                    response_text = f"{response_text}\n\n{format_sources(relevant)}"
+                    sources = cited_sources(response_text, relevant)
                     st.markdown(response_text)
+                    if sources:
+                        visible = sources[:2]
+                        st.caption(
+                            "Sources: "
+                            + "; ".join(
+                                f"[{source}, p. {page}]"
+                                for source, page in visible
+                            )
+                        )
+                        if len(sources) > 2:
+                            with st.expander("See more sources"):
+                                st.caption(
+                                    "; ".join(
+                                        f"[{source}, p. {page}]"
+                                        for source, page in sources[2:]
+                                    )
+                                )
                     append_chat_message(
-                        {"role": "assistant", "content": response_text}
+                        {
+                            "role": "assistant",
+                            "content": response_text,
+                            "sources": sources,
+                        }
                     )
             except GeminiError as exc:
                 message = str(exc)
