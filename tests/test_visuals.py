@@ -21,6 +21,35 @@ class VisualAnalysisTests(unittest.TestCase):
             ),
         ]
 
+    def test_evidence_can_span_chunks_for_the_same_page(self):
+        contexts = [
+            SearchResult(
+                Chunk("schedule.pdf", 1, "14 8:31 � 8:38 PM T59 Neural Nexus"),
+                score=0.9,
+            ),
+            SearchResult(
+                Chunk("schedule.pdf", 1, "Other unrelated page text."),
+                score=0.8,
+            ),
+        ]
+        payload = {
+            "answer": "Neural Nexus is team T59.",
+            "visualization": {
+                "type": "comparison_table",
+                "title": "Neural Nexus",
+                "items": [
+                    {
+                        "label": "Team",
+                        "value": "Neural Nexus",
+                        "evidence": "14 8:31 – 8:38 PM T59 Neural Nexus",
+                        "citations": [{"source": "schedule.pdf", "page": 1}],
+                    }
+                ],
+            },
+        }
+        analysis = parse_visual_analysis(payload, contexts)
+        self.assertEqual(analysis.visualization.items[0].value, "Neural Nexus")
+
     def test_numeric_visual_requires_retrieved_page_citations(self):
         payload = {
             "answer": "The two categories have document-supported values.",

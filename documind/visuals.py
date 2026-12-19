@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import math
 import re
 from typing import Any
+import unicodedata
 
 from documind.retrieval import SearchResult
 
@@ -163,10 +164,13 @@ def parse_visual_analysis(
     allowed_sources = {
         (result.chunk.source, result.chunk.page_number) for result in contexts
     }
-    context_text = {
-        (result.chunk.source, result.chunk.page_number): result.chunk.text
-        for result in contexts
-    }
+    context_text: dict[tuple[str, int], str] = {}
+    for result in contexts:
+        key = (result.chunk.source, result.chunk.page_number)
+        existing = context_text.get(key)
+        context_text[key] = (
+            f"{existing}\n{result.chunk.text}" if existing else result.chunk.text
+        )
     if kind in ITEM_TYPES:
         if set(raw_visual) - {"type", "title", "items"}:
             raise VisualValidationError("Unexpected fields in visualization data.")
@@ -449,14 +453,25 @@ def _validate_evidence(
     citations: tuple[SourceCitation, ...],
     context_text: dict[tuple[str, int], str],
 ) -> None:
-    quote = " ".join(evidence.split()).casefold()
+    quote = _normalize_evidence(evidence)
     if not any(
-        quote in " ".join(context_text[(citation.source, citation.page)].split()).casefold()
+        quote
+        in _normalize_evidence(
+            context_text[(citation.source, citation.page)]
+        )
         for citation in citations
     ):
         raise VisualValidationError(
             "The evidence quote does not appear on any cited retrieved page."
         )
+
+
+def _normalize_evidence(value: str) -> str:
+    normalized = unicodedata.normalize("NFKC", value).casefold()
+    normalized = normalized.replace("\ufffd", "-")
+    for dash in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015"):
+        normalized = normalized.replace(dash, "-")
+    return " ".join(normalized.split())
 
 
 def _validate_numeric_evidence(value: float, evidence: str) -> None:

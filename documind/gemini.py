@@ -246,7 +246,15 @@ class GeminiService:
             raise GeminiServiceError(
                 "Gemini returned an empty visualization response. Try again."
             )
-        return text.strip()
+        cleaned = text.strip()
+        if cleaned.startswith("```"):
+            lines = cleaned.splitlines()
+            if lines and lines[0].lstrip().startswith("```"):
+                lines = lines[1:]
+            if lines and lines[-1].strip() == "```":
+                lines = lines[:-1]
+            cleaned = "\n".join(lines).strip()
+        return cleaned
 
 
 def _friendly_error(error: Exception) -> GeminiServiceError:
