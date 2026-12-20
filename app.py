@@ -92,35 +92,135 @@ def require_login() -> None:
     st.markdown(
         """
         <style>
+        [data-testid="stSidebar"] { display: none; }
+        [data-testid="stHeader"] { background: transparent; }
         [data-testid="stAppViewContainer"] {
-            background: radial-gradient(circle at 50% 20%, #edf1ff, #f7f9fc 58%);
+            background: #f7f9fc;
         }
         [data-testid="stMain"] .block-container {
-            max-width: 760px;
-            padding-top: 10vh;
+            max-width: none;
+            width: 100%;
+            min-height: 100vh;
+            padding: 0;
+        }
+        [data-testid="stMain"] [data-testid="stVerticalBlock"] {
+            gap: 0;
+        }
+        [data-testid="stAppViewContainer"] > section > div {
+            min-height: 100vh;
+        }
+        [data-testid="stHorizontalBlock"] {
+            min-height: 100vh;
+            align-items: stretch;
+        }
+        [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #ffffff;
+            padding: 48px clamp(32px, 6vw, 96px);
+        }
+        .dm-login-hero {
+            min-height: 100vh;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            padding: 64px clamp(48px, 8vw, 120px);
+            color: white;
+            background:
+                radial-gradient(circle at 82% 18%, rgba(91, 128, 255, .65), transparent 24%),
+                linear-gradient(145deg, #10182d 0%, #1d2b52 58%, #4263eb 100%);
+        }
+        .dm-login-hero-mark {
+            width: 52px;
+            height: 52px;
+            display: grid;
+            place-items: center;
+            border-radius: 14px;
+            background: rgba(255,255,255,.14);
+            border: 1px solid rgba(255,255,255,.22);
+            font-size: 26px;
+            font-weight: 800;
+            margin-bottom: 28px;
+        }
+        .dm-login-hero h1 {
+            max-width: 620px;
+            font-size: clamp(44px, 5vw, 72px);
+            line-height: .98;
+            letter-spacing: -.045em;
+            margin: 0 0 24px;
+            color: white;
+        }
+        .dm-login-hero p {
+            max-width: 560px;
+            color: #dce4f8;
+            font-size: clamp(16px, 1.35vw, 21px);
+            line-height: 1.55;
+        }
+        .dm-login-panel {
+            width: min(440px, 100%);
         }
         .dm-login-card {
             background: white;
-            border: 1px solid #e5eaf2;
+            border: 1px solid #edf0f5;
             border-radius: 20px;
-            box-shadow: 0 18px 48px rgba(22, 34, 56, .09);
-            margin-bottom: 1rem;
-            padding: 25px 28px;
+            box-shadow: 0 20px 60px rgba(22, 34, 56, .12);
+            margin-bottom: 24px;
+            padding: 28px 30px;
         }
         .dm-login-brand {
             color: #162238;
-            font-size: 24px;
+            font-size: 28px;
             font-weight: 760;
             letter-spacing: -.04em;
         }
         .dm-login-brand span { color: #4263eb; }
-        .dm-login-copy { color: #64748b; font-size: 13px; margin-top: 5px; }
+        .dm-login-copy { color: #64748b; font-size: 15px; line-height: 1.5; margin-top: 8px; }
+        [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child [data-testid="stForm"] {
+            width: 100%;
+            border: 0;
+            padding: 0;
+        }
+        [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child label {
+            color: #273449;
+            font-weight: 650;
+        }
+        [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child input {
+            min-height: 48px;
+            border-radius: 10px;
+        }
+        [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child [data-testid="stFormSubmitButton"] button {
+            min-height: 48px;
+            border-radius: 10px;
+        }
+        @media (max-width: 900px) {
+            [data-testid="stHorizontalBlock"] { display: block; }
+            [data-testid="stHorizontalBlock"] [data-testid="column"]:first-child {
+                display: none;
+            }
+            [data-testid="stHorizontalBlock"] [data-testid="column"]:last-child {
+                min-height: 100vh;
+                width: 100%;
+                padding: 32px 20px;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,
     )
-    _, center, _ = st.columns([1, 1.15, 1])
-    with center:
+    hero, login = st.columns([1.35, 1], gap=0)
+    with hero:
+        st.markdown(
+            '<div class="dm-login-hero">'
+            '<div class="dm-login-hero-mark">D</div>'
+            '<h1>Understand every document.</h1>'
+            '<p>Search, summarize, visualize, and explore your workspace with '
+            'citation-backed document intelligence.</p></div>',
+            unsafe_allow_html=True,
+        )
+    with login:
+        st.markdown('<div class="dm-login-panel">', unsafe_allow_html=True)
         st.markdown(
             '<div class="dm-login-card"><div class="dm-login-brand">'
             'DocuMind <span>AI</span></div><div class="dm-login-copy">'
@@ -158,6 +258,7 @@ def require_login() -> None:
                 st.session_state.auth_last_activity = now
                 st.rerun()
             st.error("Incorrect username or password.")
+        st.markdown("</div>", unsafe_allow_html=True)
     st.stop()
 
 
