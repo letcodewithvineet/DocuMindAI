@@ -15,6 +15,13 @@ from documind.visuals import (
 
 load_dotenv()
 
+# Some Windows editors persist a UTF-8 BOM. python-dotenv does not consistently
+# strip it from the first key in every environment, so normalize the common
+# BOM-prefixed key before reading Gemini configuration.
+for _bom_key in ("\ufeffGOOGLE_API_KEY", "\ufeffGEMINI_MODEL"):
+    if _bom_key in os.environ:
+        os.environ[_bom_key.lstrip("\ufeff")] = os.environ.pop(_bom_key)
+
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 CATEGORIES = (
     "Finance",
@@ -164,7 +171,24 @@ class GeminiService:
                 "Gemini returned invalid structured visualization data. Try again."
             ) from exc
 
-        analysis = parse_visual_analysis(payload, list(contexts))
+        try:
+            analysis = parse_visual_analysis(payload, list(contexts))
+        except VisualValidationError:
+            retry_prompt = (
+                prompt
+                + "\nRETRY REQUIREMENT: Copy only exact contiguous text from "
+                "the excerpts for every evidence quote. Do not paraphrase or "
+                "combine text from separate locations. For reports, prefer "
+                "comparison_table or kpi with fields explicitly present."
+            )
+            try:
+                retry_payload = json.loads(self._generate_json(retry_prompt))
+                analysis = parse_visual_analysis(retry_payload, list(contexts))
+            except (json.JSONDecodeError, VisualValidationError) as exc:
+                raise GeminiServiceError(
+                    "Gemini could not produce a verified visual for these report "
+                    "passages. Try a more specific question or a comparison table."
+                ) from exc
         if (
             preferred_type != "auto"
             and analysis.visualization.kind not in (preferred_type, "none")
