@@ -240,13 +240,30 @@ class MongoStore:
         try:
             records = self._messages.find(
                 {"workspace_id": self.workspace_id},
-                {"_id": 0, "role": 1, "content": 1, "error": 1, "fallback": 1},
+                {
+                    "_id": 0,
+                    "role": 1,
+                    "content": 1,
+                    "error": 1,
+                    "fallback": 1,
+                    "sources": 1,
+                },
             ).sort([("created_at", 1), ("_id", 1)])
             return [
                 {
                     "role": record["role"],
                     "content": record["content"],
                     **({"error": True} if record.get("error") else {}),
+                    **(
+                        {
+                            "sources": [
+                                [item["source"], int(item["page"])]
+                                for item in record["sources"]
+                            ]
+                        }
+                        if record.get("sources")
+                        else {}
+                    ),
                     **(
                         {"fallback": record["fallback"]}
                         if record.get("fallback")
@@ -276,6 +293,11 @@ class MongoStore:
             record["error"] = True
         if message.get("fallback"):
             record["fallback"] = message["fallback"]
+        if message.get("sources"):
+            record["sources"] = [
+                {"source": source, "page": int(page)}
+                for source, page in message["sources"]
+            ]
         try:
             self._messages.insert_one(record)
         except Exception as exc:

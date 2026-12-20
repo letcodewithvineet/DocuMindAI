@@ -35,6 +35,31 @@ class SearchResult:
     score: float
 
 
+def cited_sources(answer: str, results: Iterable[SearchResult]) -> list[tuple[str, int]]:
+    """Return unique citations used in the answer that are backed by retrieval."""
+    retrieved = {
+        (result.chunk.source, result.chunk.page_number)
+        for result in results
+    }
+    citations: list[tuple[str, int]] = []
+    seen: set[tuple[str, int]] = set()
+    for source, page in re.findall(r"\[([^\[\]]+?), p\. (\d+)\]", answer):
+        citation = (source.strip(), int(page))
+        if citation in retrieved and citation not in seen:
+            citations.append(citation)
+            seen.add(citation)
+    return citations
+
+
+def cited_source_footer(answer: str, results: Iterable[SearchResult]) -> str:
+    citations = cited_sources(answer, results)
+    if not citations:
+        return ""
+    return "Sources: " + "; ".join(
+        f"[{source}, p. {page}]" for source, page in citations
+    )
+
+
 def retrieval_count_for_question(question: str) -> int:
     words = set(re.findall(r"\b[a-z]+\b", question.casefold()))
     return 10 if words & LIST_QUERY_TERMS else 5
