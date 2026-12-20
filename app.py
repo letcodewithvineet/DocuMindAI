@@ -1,8 +1,12 @@
 import os
 from pathlib import Path
 import time
+import base64
+import hashlib
+import hmac
 
 import streamlit as st
+from streamlit.components.v1 import html as components_html
 from dotenv import load_dotenv
 from streamlit.errors import StreamlitSecretNotFoundError
 
@@ -30,9 +34,86 @@ from documind.visuals import (
 MIN_SIMILARITY = 0.22
 DATASET_DIR = Path(__file__).resolve().parent / "dataset"
 AUTH_IDLE_TIMEOUT_SECONDS = 8 * 60 * 60
+AUTH_QUERY_PARAM = "dm_auth"
+AUTH_STORAGE_KEY = "documind_auth_token"
 
 load_dotenv()
 st.set_page_config(page_title="DocuMind AI", page_icon="📚", layout="wide")
+
+
+def _base64url_encode(value: bytes) -> str:
+    return base64.urlsafe_b64encode(value).decode("ascii").rstrip("=")
+
+
+def _base64url_decode(value: str) -> bytes:
+    padded = value + "=" * (-len(value) % 4)
+    return base64.b64decode(padded, altchars=b"-_", validate=True)
+
+
+def create_auth_token(username: str, password_hash: str, now: float) -> str:
+    payload = f"{username}.{int(now + AUTH_IDLE_TIMEOUT_SECONDS)}"
+    payload_encoded = _base64url_encode(payload.encode("utf-8"))
+    signature = hmac.new(
+        password_hash.encode("utf-8"),
+        payload_encoded.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    return f"{payload_encoded}.{_base64url_encode(signature)}"
+
+
+def validate_auth_token(
+    token: str,
+    configured_username: str,
+    password_hash: str,
+    now: float,
+) -> bool:
+    try:
+        payload_encoded, signature_encoded = token.split(".", 1)
+        supplied_signature = _base64url_decode(signature_encoded)
+        expected_signature = hmac.new(
+            password_hash.encode("utf-8"),
+            payload_encoded.encode("ascii"),
+            hashlib.sha256,
+        ).digest()
+        if not hmac.compare_digest(supplied_signature, expected_signature):
+            return False
+        username, expires_at = _base64url_decode(payload_encoded).decode(
+            "utf-8"
+        ).rsplit(".", 1)
+        return (
+            hmac.compare_digest(username, configured_username)
+            and int(expires_at) > now
+        )
+    except (ValueError, UnicodeDecodeError):
+        return False
+
+
+def sync_auth_browser(token: str = "") -> None:
+    token_json = token.replace("\\", "\\\\").replace('"', '\\"')
+    components_html(
+        f"""
+        <script>
+        const key = {AUTH_STORAGE_KEY!r};
+        const urlToken = new URLSearchParams(window.location.search).get('dm_auth');
+        const storedToken = localStorage.getItem(key);
+        const token = {token_json!r};
+        if (token) {{
+            localStorage.setItem(key, token);
+            if (urlToken !== token) {{
+                const url = new URL(window.location.href);
+                url.searchParams.set('dm_auth', token);
+                history.replaceState(null, '', url);
+            }}
+        }} else if (!urlToken && storedToken) {{
+            const url = new URL(window.location.href);
+            url.searchParams.set('dm_auth', storedToken);
+            history.replaceState(null, '', url);
+            location.reload();
+        }}
+        </script>
+        """,
+        height=0,
+    )
 
 
 def clear_workspace_session() -> None:
@@ -77,7 +158,18 @@ def require_login() -> None:
     now = time.time()
     if config_error:
         clear_workspace_session()
-    elif st.session_state.get("auth_authenticated"):
+    elif not st.session_state.get("auth_authenticated"):
+        query_token = str(st.query_params.get(AUTH_QUERY_PARAM, "")).strip()
+        if query_token and validate_auth_token(
+            query_token,
+            configured_username,
+            password_hash,
+            now,
+        ):
+            st.session_state.auth_authenticated = True
+            st.session_state.auth_last_activity = now
+            sync_auth_browser(query_token)
+    if st.session_state.get("auth_authenticated"):
         last_activity = st.session_state.get("auth_last_activity")
         if (
             isinstance(last_activity, (int, float))
@@ -85,10 +177,14 @@ def require_login() -> None:
             and now - last_activity <= AUTH_IDLE_TIMEOUT_SECONDS
         ):
             st.session_state.auth_last_activity = now
+            sync_auth_browser(
+                str(st.query_params.get(AUTH_QUERY_PARAM, "")).strip()
+            )
             return
         clear_workspace_session()
         st.session_state.auth_notice = "Your session expired. Please sign in again."
 
+    sync_auth_browser("")
     st.markdown(
         """
         <style>
@@ -256,6 +352,11 @@ def require_login() -> None:
             ):
                 st.session_state.auth_authenticated = True
                 st.session_state.auth_last_activity = now
+                st.query_params[AUTH_QUERY_PARAM] = create_auth_token(
+                    configured_username,
+                    password_hash,
+                    now,
+                )
                 st.rerun()
             st.error("Incorrect username or password.")
         st.markdown("</div>", unsafe_allow_html=True)
@@ -614,6 +715,16 @@ with st.sidebar:
     )
     if st.button("Log out", key="documind_logout", use_container_width=True):
         clear_workspace_session()
+        if AUTH_QUERY_PARAM in st.query_params:
+            del st.query_params[AUTH_QUERY_PARAM]
+        components_html(
+            f"""
+            <script>
+            localStorage.removeItem({AUTH_STORAGE_KEY!r});
+            </script>
+            """,
+            height=0,
+        )
         st.rerun()
     st.markdown('<div class="dm-sidebar-label">Workspace</div>', unsafe_allow_html=True)
     if st.session_state.mongo_store is not None:
