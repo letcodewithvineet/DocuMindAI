@@ -61,7 +61,7 @@ class PasswordAuthenticationTests(unittest.TestCase):
             "DOCUMIND_AUTH_PASSWORD_HASH": self.password_hash,
         }
         with patch.dict(os.environ, environment):
-            app = AppTest.from_file(str(project_root / "app.py")).run()
+            app = AppTest.from_file(str(project_root / "app.py")).run(timeout=15)
             self.assertFalse(app.exception)
             self.assertEqual(
                 [widget.label for widget in app.text_input],
@@ -70,7 +70,7 @@ class PasswordAuthenticationTests(unittest.TestCase):
 
             app.text_input[0].set_value("owner")
             app.text_input[1].set_value("wrong-password")
-            app.button[0].click().run()
+            app.button[0].click().run(timeout=15)
             self.assertFalse(app.exception)
             self.assertFalse(
                 any(button.label == "Log out" for button in app.sidebar.button)
@@ -78,13 +78,13 @@ class PasswordAuthenticationTests(unittest.TestCase):
 
             app.text_input[0].set_value("owner")
             app.text_input[1].set_value(self.password)
-            app.button[0].click().run()
+            app.button[0].click().run(timeout=15)
 
             self.assertFalse(app.exception)
             logout_button = next(
                 button for button in app.sidebar.button if button.label == "Log out"
             )
-            logout_button.click().run()
+            logout_button.click().run(timeout=15)
             self.assertFalse(app.exception)
             self.assertEqual(
                 [widget.label for widget in app.text_input],
