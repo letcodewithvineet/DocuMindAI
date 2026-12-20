@@ -1,9 +1,17 @@
 import os
 from pathlib import Path
+import time
 
 import streamlit as st
 from dotenv import load_dotenv
+from streamlit.errors import StreamlitSecretNotFoundError
 
+from documind.auth import (
+    MAX_PASSWORD_LENGTH,
+    MAX_USERNAME_LENGTH,
+    authenticate_user,
+    validate_password_hash,
+)
 from documind.documents import DocumentLoadError, Page, load_document
 from documind.gemini import GeminiError, GeminiService
 from documind.retrieval import (
@@ -21,9 +29,149 @@ from documind.visuals import (
 
 MIN_SIMILARITY = 0.22
 DATASET_DIR = Path(__file__).resolve().parent / "dataset"
+AUTH_IDLE_TIMEOUT_SECONDS = 8 * 60 * 60
 
 load_dotenv()
 st.set_page_config(page_title="DocuMind AI", page_icon="📚", layout="wide")
+
+
+def clear_workspace_session() -> None:
+    for key in (
+        "auth_authenticated",
+        "auth_last_activity",
+        "auth_notice",
+        "documents",
+        "vector_store",
+        "chat_history",
+        "mongo_config",
+        "mongo_store",
+        "mongo_error",
+        "bundled_dataset_config",
+        "show_fallback",
+    ):
+        st.session_state.pop(key, None)
+
+
+def require_login() -> None:
+    configured_username = get_setting("DOCUMIND_AUTH_USERNAME")
+    password_hash = get_setting("DOCUMIND_AUTH_PASSWORD_HASH")
+    config_error = ""
+    if not configured_username or not password_hash:
+        config_error = (
+            "Login is not configured. Set DOCUMIND_AUTH_USERNAME and "
+            "DOCUMIND_AUTH_PASSWORD_HASH in your environment or Streamlit secrets."
+        )
+    elif len(configured_username) > MAX_USERNAME_LENGTH:
+        config_error = (
+            f"DOCUMIND_AUTH_USERNAME must be at most {MAX_USERNAME_LENGTH} characters."
+        )
+    else:
+        try:
+            validate_password_hash(password_hash)
+        except ValueError:
+            config_error = (
+                "DOCUMIND_AUTH_PASSWORD_HASH is invalid. Generate a new hash using "
+                "`python -m documind.auth`."
+            )
+
+    now = time.time()
+    if config_error:
+        clear_workspace_session()
+    elif st.session_state.get("auth_authenticated"):
+        last_activity = st.session_state.get("auth_last_activity")
+        if (
+            isinstance(last_activity, (int, float))
+            and not isinstance(last_activity, bool)
+            and now - last_activity <= AUTH_IDLE_TIMEOUT_SECONDS
+        ):
+            st.session_state.auth_last_activity = now
+            return
+        clear_workspace_session()
+        st.session_state.auth_notice = "Your session expired. Please sign in again."
+
+    st.markdown(
+        """
+        <style>
+        [data-testid="stAppViewContainer"] {
+            background: radial-gradient(circle at 50% 20%, #edf1ff, #f7f9fc 58%);
+        }
+        [data-testid="stMain"] .block-container {
+            max-width: 760px;
+            padding-top: 10vh;
+        }
+        .dm-login-card {
+            background: white;
+            border: 1px solid #e5eaf2;
+            border-radius: 20px;
+            box-shadow: 0 18px 48px rgba(22, 34, 56, .09);
+            margin-bottom: 1rem;
+            padding: 25px 28px;
+        }
+        .dm-login-brand {
+            color: #162238;
+            font-size: 24px;
+            font-weight: 760;
+            letter-spacing: -.04em;
+        }
+        .dm-login-brand span { color: #4263eb; }
+        .dm-login-copy { color: #64748b; font-size: 13px; margin-top: 5px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    _, center, _ = st.columns([1, 1.15, 1])
+    with center:
+        st.markdown(
+            '<div class="dm-login-card"><div class="dm-login-brand">'
+            'DocuMind <span>AI</span></div><div class="dm-login-copy">'
+            "Sign in to continue to the protected DocuMind workspace.</div></div>",
+            unsafe_allow_html=True,
+        )
+
+        if config_error:
+            st.error(config_error)
+            st.stop()
+
+        notice = st.session_state.pop("auth_notice", "")
+        if notice:
+            st.warning(notice)
+        with st.form("documind_login_form"):
+            username = st.text_input("Username", max_chars=MAX_USERNAME_LENGTH)
+            password = st.text_input(
+                "Password",
+                type="password",
+                max_chars=MAX_PASSWORD_LENGTH,
+            )
+            submitted = st.form_submit_button(
+                "Sign in",
+                type="primary",
+                use_container_width=True,
+            )
+        if submitted:
+            if authenticate_user(
+                username,
+                password,
+                configured_username,
+                password_hash,
+            ):
+                st.session_state.auth_authenticated = True
+                st.session_state.auth_last_activity = now
+                st.rerun()
+            st.error("Incorrect username or password.")
+    st.stop()
+
+
+def get_setting(name: str) -> str:
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        return str(st.secrets.get(name, "")).strip()
+    except StreamlitSecretNotFoundError:
+        return ""
+
+
+require_login()
 
 
 @st.cache_resource(show_spinner=False)
@@ -363,6 +511,9 @@ with st.sidebar:
         '<div class="dm-brand-name">DocuMind <span>AI</span></div></div>',
         unsafe_allow_html=True,
     )
+    if st.button("Log out", key="documind_logout", use_container_width=True):
+        clear_workspace_session()
+        st.rerun()
     st.markdown('<div class="dm-sidebar-label">Workspace</div>', unsafe_allow_html=True)
     if st.session_state.mongo_store is not None:
         st.success("MongoDB connected · documents, chat, and vectors persist")
